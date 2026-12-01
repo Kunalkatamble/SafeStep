@@ -1,1 +1,848 @@
-<!-- init -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SafeStep — Elderly Fall, Posture &amp; Injury Monitor</title>
+  <link rel="stylesheet" href="/static/style.css?v=20261129_multicolor">
+  <script>
+    if (localStorage.getItem('safestep_theme') === 'dark') {
+      document.documentElement.classList.add('dark');
+    }
+  </script>
+</head>
+<body>
+<main class="app">
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-logo" aria-hidden="true">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+          <path d="M9 12l2 2 4-4"/>
+        </svg>
+      </div>
+      <div>
+        <h1>SafeStep</h1>
+        <p>Elderly Fall, Posture, Wound &amp; Blood Monitor (480p · 720p · 1080p)</p>
+      </div>
+    </div>
+
+    <div class="topbar-actions">
+      <span id="modelPill" class="pill"><span class="dot"></span>Checking models…</span>
+      <select id="toneSelect" aria-label="Alert sound style" title="Alert sound style">
+        <option value="sos" selected>SOS Morse (··· --- ···)</option>
+        <option value="clinical">Clinical Chime</option>
+        <option value="urgent">Urgent Dual-Tone</option>
+        <option value="bell">Soft Medical Bell</option>
+      </select>
+      <button class="btn btn-rose btn-sm" onclick="testSound()">Test SOS</button>
+      <button id="soundBtn" class="btn btn-secondary btn-sm" onclick="toggleSound()">Sound: ON</button>
+      <button id="themeBtn" class="btn btn-violet btn-sm" onclick="toggleTheme()">Dark Mode</button>
+    </div>
+  </header>
+
+  <section id="alertBanner" class="alert-banner" hidden>
+    <div class="alert-banner-left">
+      <div class="alert-icon">!</div>
+      <div>
+        <strong id="alertTitle">ALERT DETECTED</strong>
+        <span id="alertText">Immediate attention required.</span>
+      </div>
+    </div>
+    <button class="btn btn-danger btn-sm" onclick="acknowledgeAlert()">Acknowledge</button>
+  </section>
+
+  <section class="main-grid">
+    <!-- Left: Camera / Video Feed + Live Prediction Graph -->
+    <div class="left-col">
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <h2>Live Monitor</h2>
+          <div id="camStatusText" class="sub">Camera off</div>
+        </div>
+        <span id="camPill" class="pill"><span class="dot"></span>IDLE</span>
+      </div>
+
+      <div class="video-stage">
+        <img id="video" src="" alt="SafeStep live feed" hidden>
+        <div id="placeholder" class="placeholder">
+          <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/>
+          </svg>
+          <strong>Ready to start monitoring</strong>
+          <span>Click Start Camera or load a 480p / 720p / 1080p test video</span>
+        </div>
+        <div id="hudBadge" class="hud-badge">Standby</div>
+        <div class="privacy-badge">On-device AI · Video stays local</div>
+      </div>
+
+      <div class="controls">
+        <button id="startBtn" class="btn btn-primary" onclick="startCamera()">Start Camera</button>
+        <button id="stopBtn" class="btn btn-secondary" onclick="stopMonitor()" disabled>Stop</button>
+
+        <div class="control-group">
+          <label for="qualitySelect">Quality</label>
+          <select id="qualitySelect" onchange="applySettings()">
+            <option value="auto" selected>Auto (Recommended)</option>
+            <option value="480p">480p (Fast)</option>
+            <option value="720p">720p HD</option>
+            <option value="1080p">1080p Full HD</option>
+          </select>
+        </div>
+
+        <div class="control-group">
+          <label for="camIndexSelect">Camera</label>
+          <select id="camIndexSelect" onchange="applySettings()">
+            <option value="0" selected>Cam 0</option>
+            <option value="1">Cam 1</option>
+            <option value="2">Cam 2</option>
+          </select>
+        </div>
+
+        <input id="videoFileInput" type="file" accept="video/*" hidden onchange="uploadTestVideo(this)">
+        <button class="btn btn-sky" onclick="document.getElementById('videoFileInput').click()">Test Video</button>
+
+        <label class="toggle-chip">
+          <input id="skeletonToggle" type="checkbox" checked onchange="applySettings()">
+          Skeleton
+        </label>
+
+        <label class="toggle-chip">
+          <input id="wbToggle" type="checkbox" checked onchange="applySettings()">
+          Wound &amp; Blood
+        </label>
+      </div>
+    </div>
+
+    <!-- Live Model Prediction Graph -->
+    <div class="card theme-blue">
+      <div class="card-head">
+        <div>
+          <h2>Model Prediction Levels (Live)</h2>
+          <div class="sub">Real-time probability curves for Fall, Blood, and Wound detection (0–100%)</div>
+        </div>
+        <div class="chart-legend">
+          <span class="legend-item legend-fall"><span class="legend-swatch" style="background:#ef4444"></span>Fall: <span id="lgFall">0%</span></span>
+          <span class="legend-item legend-blood"><span class="legend-swatch" style="background:#e11d48"></span>Blood: <span id="lgBlood">0%</span></span>
+          <span class="legend-item legend-wound"><span class="legend-swatch" style="background:#d97706"></span>Wound: <span id="lgWound">0%</span></span>
+        </div>
+      </div>
+      <div class="chart-wrap">
+        <canvas id="predChart"></canvas>
+      </div>
+    </div>
+    </div>
+
+    <!-- Right: Posture, Wound/Blood & Alerts -->
+    <div class="sidebar">
+      <div class="card theme-violet">
+        <div class="card-head">
+          <h2>Detected Posture</h2>
+          <span id="postureConfBadge" class="tag-badge tag-violet">—</span>
+        </div>
+
+        <div class="posture-box">
+          <div id="postureHero" class="posture-hero">
+            <div id="postureIcon" class="posture-icon"></div>
+            <div>
+              <div id="postureTitle" class="posture-title">Waiting</div>
+              <div id="postureSub" class="posture-sub">Start camera to detect posture</div>
+            </div>
+          </div>
+
+          <div class="prob-list">
+            <div class="prob-row">
+              <span class="prob-label">Standing</span>
+              <div class="prob-track"><div id="barStanding" class="prob-fill standing"></div></div>
+              <span id="pctStanding" class="prob-val">0%</span>
+            </div>
+            <div class="prob-row">
+              <span class="prob-label">Sitting</span>
+              <div class="prob-track"><div id="barSitting" class="prob-fill sitting"></div></div>
+              <span id="pctSitting" class="prob-val">0%</span>
+            </div>
+            <div class="prob-row">
+              <span class="prob-label">Sleeping</span>
+              <div class="prob-track"><div id="barSleeping" class="prob-fill sleeping"></div></div>
+              <span id="pctSleeping" class="prob-val">0%</span>
+            </div>
+            <div class="prob-row">
+              <span class="prob-label">Bending</span>
+              <div class="prob-track"><div id="barBending" class="prob-fill bending"></div></div>
+              <span id="pctBending" class="prob-val">0%</span>
+            </div>
+          </div>
+
+          <div class="metrics-row">
+            <div class="metric m-blue"><strong id="metricTilt">—</strong><span>Torso Tilt</span></div>
+            <div class="metric m-violet"><strong id="metricKnee">—</strong><span>Knee Angle</span></div>
+            <div class="metric m-mint"><strong id="metricRes">—</strong><span>Resolution</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card theme-rose">
+        <div class="card-head">
+          <h2>Wound &amp; Blood Screening</h2>
+          <span id="wbBadge" class="tag-badge tag-rose">Active</span>
+        </div>
+        <div class="screening-box">
+          <div id="wbStatusBox" class="screening-status">
+            <span>Visual Status</span>
+            <span id="wbStatusText">Standby</span>
+          </div>
+          <div class="prob-list" style="margin-top:0">
+            <div class="prob-row">
+              <span class="prob-label">Blood</span>
+              <div class="prob-track"><div id="barBlood" class="prob-fill blood"></div></div>
+              <span id="pctBlood" class="prob-val">0%</span>
+            </div>
+            <div class="prob-row">
+              <span class="prob-label">Wound</span>
+              <div class="prob-track"><div id="barWound" class="prob-fill wound"></div></div>
+              <span id="pctWound" class="prob-val">0%</span>
+            </div>
+          </div>
+          <p class="screening-note">Trained RF+MLP visual color &amp; skin-texture screening aid only; not a medical diagnosis.</p>
+        </div>
+      </div>
+
+      <div class="card theme-amber">
+        <div class="card-head">
+          <h2>Activity &amp; Alert Log</h2>
+          <span id="alertCountBadge" class="tag-badge tag-amber">0 alerts</span>
+        </div>
+        <div id="logList" class="log-list">
+          <div class="log-empty">No events recorded yet.</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Emergency Contacts & SOS Message Dispatch -->
+  <section class="contacts-grid">
+    <div class="card theme-mint">
+      <div class="card-head">
+        <div>
+          <h2>Emergency Contacts</h2>
+          <div class="sub">Alert messages notify saved caregivers automatically on Fall or Wound/Blood detection</div>
+        </div>
+        <span id="contactsCountBadge" class="tag-badge tag-mint">0 contacts</span>
+      </div>
+      <div class="card-body">
+        <form class="contact-form" onsubmit="addContact(event)">
+          <input id="cName" type="text" placeholder="Contact name (e.g. Dr. Rao / Son)" required>
+          <input id="cRelation" type="text" placeholder="Relation (e.g. Family, Nurse)">
+          <input id="cPhone" type="tel" placeholder="Phone number (e.g. +91 98765 43210)">
+          <input id="cEmail" type="email" placeholder="Email address (optional)">
+          <div class="full contact-actions" style="margin-bottom:0">
+            <button type="submit" class="btn btn-teal btn-sm">Add Contact</button>
+            <button type="button" class="btn btn-amber btn-sm" onclick="sendTestContactAlert()">Send Test SOS Message</button>
+            <span id="contactMsg" class="sub"></span>
+          </div>
+        </form>
+
+        <div id="contactList" class="contact-list">
+          <div class="log-empty">No emergency contacts added yet.</div>
+        </div>
+
+        <div class="webhook-row">
+          <input id="webhookInput" type="url" placeholder="Optional Webhook URL (e.g. https://ntfy.sh/your-topic) for external push alerts">
+          <button type="button" class="btn btn-violet btn-sm" onclick="saveWebhook()">Save Webhook</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="card theme-rose">
+      <div class="card-head">
+        <h2>SOS Message Dispatch Log</h2>
+        <span class="tag-badge tag-rose">Auto-triggered</span>
+      </div>
+      <div id="dispatchList" class="log-list" style="max-height:260px">
+        <div class="log-empty">No SOS messages dispatched yet.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Optional Custom Fine-Tuning Drawer -->
+  <details class="card theme-violet drawer">
+    <summary>
+      <span>Custom Camera Fine-Tuning (Optional)</span>
+      <span class="tag-badge tag-violet" id="customCountsSummary">Pre-trained models active</span>
+    </summary>
+    <div class="drawer-body">
+      <p class="drawer-note">
+        SafeStep comes pre-trained for Standing, Sitting, Sleeping, Bending, Fall, and Wound/Blood screening across 480p–1080p.
+        Optionally record 5-second clips from your camera to adapt posture/fall detection to your room angle.
+      </p>
+      <div class="record-grid">
+        <button class="btn btn-secondary btn-sm rec-btn" onclick="recordLabel('standing')" disabled>Record Standing (<span id="cnt-standing">0</span>)</button>
+        <button class="btn btn-secondary btn-sm rec-btn" onclick="recordLabel('sitting')" disabled>Record Sitting (<span id="cnt-sitting">0</span>)</button>
+        <button class="btn btn-secondary btn-sm rec-btn" onclick="recordLabel('sleeping')" disabled>Record Sleeping (<span id="cnt-sleeping">0</span>)</button>
+        <button class="btn btn-secondary btn-sm rec-btn" onclick="recordLabel('bending')" disabled>Record Bending (<span id="cnt-bending">0</span>)</button>
+        <button class="btn btn-secondary btn-sm rec-btn" onclick="recordLabel('fall')" disabled>Record Fall (<span id="cnt-fall">0</span>)</button>
+        <button id="cancelRecBtn" class="btn btn-secondary btn-sm" onclick="cancelRecord()" disabled>Cancel</button>
+        <button id="retrainBtn" class="btn btn-primary btn-sm" onclick="retrainModels()">Retrain Models</button>
+        <button class="btn btn-secondary btn-sm" onclick="window.location.href='/api/training/export'">Export CSV</button>
+      </div>
+      <div class="train-progress"><div id="trainBar" class="train-fill"></div></div>
+      <p id="trainMsg" class="train-msg">Pre-trained models ready.</p>
+    </div>
+  </details>
+</main>
+
+<script>
+const video = document.getElementById('video');
+const placeholder = document.getElementById('placeholder');
+let soundEnabled = true;
+let lastBeepAlertId = 0;
+let streamActive = false;
+let recordingActive = false;
+let audioCtx = null;
+
+function syncThemeButton() {
+  const isDark = document.documentElement.classList.contains('dark');
+  document.getElementById('themeBtn').textContent = isDark ? 'Light Mode' : 'Dark Mode';
+}
+
+function toggleTheme() {
+  const isDark = document.documentElement.classList.toggle('dark');
+  localStorage.setItem('safestep_theme', isDark ? 'dark' : 'light');
+  syncThemeButton();
+  drawPredictionChart();
+}
+syncThemeButton();
+
+let chartPoints = [];
+function drawPredictionChart() {
+  const canvas = document.getElementById('predChart');
+  if (!canvas) return;
+  const dpr = window.devicePixelRatio || 1;
+  const cssW = canvas.clientWidth || 640;
+  const cssH = canvas.clientHeight || 185;
+  canvas.width = Math.round(cssW * dpr);
+  canvas.height = Math.round(cssH * dpr);
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  const cs = getComputedStyle(document.documentElement);
+  const bg = cs.getPropertyValue('--surface-tint-blue').trim() || '#e4eaf7';
+  const gridCol = cs.getPropertyValue('--line').trim() || '#d5dae7';
+  const mutedCol = cs.getPropertyValue('--muted').trim() || '#5e677a';
+
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, cssW, cssH);
+
+  const padL = 38, padR = 12, padT = 10, padB = 22;
+  const plotW = Math.max(40, cssW - padL - padR);
+  const plotH = Math.max(40, cssH - padT - padB);
+
+  // Grid & Y labels (0%, 25%, 50%, 75%, 100%)
+  ctx.font = '11px Inter, Segoe UI, sans-serif';
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  [0, 0.25, 0.5, 0.75, 1.0].forEach(val => {
+    const y = padT + plotH * (1 - val);
+    ctx.strokeStyle = gridCol;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(padL, y);
+    ctx.lineTo(padL + plotW, y);
+    ctx.stroke();
+    ctx.fillStyle = mutedCol;
+    ctx.fillText(`${Math.round(val * 100)}%`, padL - 6, y);
+  });
+
+  // 55% Alert Threshold dashed line
+  const thrY = padT + plotH * (1 - 0.55);
+  ctx.save();
+  ctx.setLineDash([5, 4]);
+  ctx.strokeStyle = '#64748b';
+  ctx.beginPath();
+  ctx.moveTo(padL, thrY);
+  ctx.lineTo(padL + plotW, thrY);
+  ctx.stroke();
+  ctx.restore();
+  ctx.textAlign = 'left';
+  ctx.fillStyle = mutedCol;
+  ctx.fillText('Alert Threshold (55%)', padL + 6, thrY - 8);
+
+  const pts = chartPoints.length ? chartPoints : Array.from({ length: 20 }, () => ({ t: '', fall: 0, blood: 0, wound: 0 }));
+  const n = Math.max(2, pts.length);
+
+  function plotSeries(key, color, width = 2.2) {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    pts.forEach((pt, idx) => {
+      const x = padL + (idx / (n - 1)) * plotW;
+      const v = Math.max(0, Math.min(1, Number(pt[key] || 0)));
+      const y = padT + plotH * (1 - v);
+      if (idx === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+  }
+
+  plotSeries('wound', '#d97706', 2.2);
+  plotSeries('blood', '#e11d48', 2.2);
+  plotSeries('fall', '#ef4444', 2.5);
+
+  // X-axis first/last timestamps
+  ctx.fillStyle = mutedCol;
+  ctx.textBaseline = 'top';
+  if (pts[0] && pts[0].t) {
+    ctx.textAlign = 'left';
+    ctx.fillText(pts[0].t, padL, padT + plotH + 6);
+  }
+  if (pts[pts.length - 1] && pts[pts.length - 1].t) {
+    ctx.textAlign = 'right';
+    ctx.fillText(pts[pts.length - 1].t, padL + plotW, padT + plotH + 6);
+  }
+}
+window.addEventListener('resize', drawPredictionChart);
+
+const ICONS = {
+  standing: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="5" r="2"/><path d="M12 8v7m0 0l-3 6m3-6l3 6M8 11l4-2 4 2"/></svg>',
+  sitting: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="5" r="2"/><path d="M9 8v6h6l2 6M9 12l4-1M6 14h6"/></svg>',
+  sleeping: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 17v-5h18v5M3 14h18"/><circle cx="7" cy="10" r="2"/><path d="M10 12h8"/></svg>',
+  bending: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="16" cy="8" r="2"/><path d="M14 10l-4 3v7m0-7l3 7M14 10l-2 4"/></svg>',
+  fall: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>',
+  none: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M9 12h6"/></svg>'
+};
+
+function _tone(ctx, freq, startOffset, duration, type = 'triangle', peak = 0.18) {
+  const t0 = ctx.currentTime + startOffset;
+  const osc = ctx.createOscillator();
+  const sub = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, t0);
+  sub.type = 'sine';
+  sub.frequency.setValueAtTime(freq * 1.5, t0);
+  gain.gain.setValueAtTime(0.0001, t0);
+  gain.gain.exponentialRampToValueAtTime(peak, t0 + 0.015);
+  gain.gain.exponentialRampToValueAtTime(0.0001, t0 + duration);
+  osc.connect(gain);
+  sub.connect(gain);
+  gain.connect(ctx.destination);
+  osc.start(t0);
+  sub.start(t0);
+  osc.stop(t0 + duration + 0.02);
+  sub.stop(t0 + duration + 0.02);
+}
+
+function playAlertTone(kind = 'fall') {
+  if (!soundEnabled) return;
+  try {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    const style = document.getElementById('toneSelect').value;
+
+    if (style === 'sos') {
+      // Standard SOS Morse pattern: ... --- ...
+      const freq = kind === 'injury' ? 784 : 880;
+      const dot = 0.10, dash = 0.28, gap = 0.08;
+      let t = 0.0;
+      for (let i = 0; i < 3; i++) { _tone(audioCtx, freq, t, dot, 'triangle', 0.18); t += dot + gap; }
+      t += 0.08;
+      for (let i = 0; i < 3; i++) { _tone(audioCtx, freq, t, dash, 'triangle', 0.20); t += dash + gap; }
+      t += 0.08;
+      for (let i = 0; i < 3; i++) { _tone(audioCtx, freq, t, dot, 'triangle', 0.18); t += dot + gap; }
+    } else if (style === 'urgent') {
+      const seq = kind === 'injury' ? [698, 932, 698, 932] : [988, 740, 988, 740];
+      seq.forEach((f, i) => _tone(audioCtx, f, i * 0.17, 0.14, 'triangle', 0.18));
+    } else if (style === 'bell') {
+      const seq = kind === 'injury' ? [587, 880] : [784, 1046, 784];
+      seq.forEach((f, i) => _tone(audioCtx, f, i * 0.24, 0.28, 'sine', 0.15));
+    } else {
+      const seq = kind === 'injury' ? [659.25, 880, 659.25] : [783.99, 1046.5, 783.99, 1046.5];
+      seq.forEach((f, i) => _tone(audioCtx, f, i * 0.19, 0.17, 'triangle', 0.16));
+    }
+  } catch {}
+}
+
+function testSound() {
+  playAlertTone('fall');
+}
+
+function toggleSound() {
+  soundEnabled = !soundEnabled;
+  document.getElementById('soundBtn').textContent = `Sound: ${soundEnabled ? 'ON' : 'OFF'}`;
+}
+
+async function postJSON(url, payload) {
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: payload ? { 'Content-Type': 'application/json' } : {},
+    body: payload ? JSON.stringify(payload) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || data.message || `Error ${res.status}`);
+  return data;
+}
+
+function attachStream() {
+  streamActive = true;
+  video.src = '/video?ts=' + Date.now();
+  video.hidden = false;
+  video.onload = () => { placeholder.hidden = true; };
+}
+
+async function startCamera() {
+  const quality = document.getElementById('qualitySelect').value;
+  const camera_index = parseInt(document.getElementById('camIndexSelect').value, 10);
+  const show_skeleton = document.getElementById('skeletonToggle').checked;
+  const wound_blood_screening = document.getElementById('wbToggle').checked;
+  placeholder.hidden = false;
+  placeholder.querySelector('strong').textContent = `Starting camera (${quality.toUpperCase()})…`;
+  try {
+    const d = await postJSON('/api/start', { quality, camera_index, show_skeleton, wound_blood_screening });
+    attachStream();
+    document.getElementById('camStatusText').textContent = d.message || 'Starting…';
+  } catch (e) {
+    document.getElementById('camStatusText').textContent = e.message;
+  }
+}
+
+async function stopMonitor() {
+  try { await postJSON('/api/stop'); } catch {}
+  streamActive = false;
+  video.removeAttribute('src');
+  video.hidden = true;
+  placeholder.hidden = false;
+  placeholder.querySelector('strong').textContent = 'Ready to start monitoring';
+}
+
+async function applySettings() {
+  const quality = document.getElementById('qualitySelect').value;
+  const camera_index = parseInt(document.getElementById('camIndexSelect').value, 10);
+  const show_skeleton = document.getElementById('skeletonToggle').checked;
+  const wound_blood_screening = document.getElementById('wbToggle').checked;
+  try {
+    await postJSON('/api/settings', { quality, camera_index, show_skeleton, wound_blood_screening });
+    if (streamActive) attachStream();
+  } catch {}
+}
+
+async function uploadTestVideo(input) {
+  const file = input.files && input.files[0];
+  if (!file) return;
+  placeholder.hidden = false;
+  placeholder.querySelector('strong').textContent = `Loading ${file.name}…`;
+  try {
+    const res = await fetch('/api/upload_video', {
+      method: 'POST',
+      headers: { 'x-filename': file.name },
+      body: file,
+    });
+    const d = await res.json();
+    if (!res.ok) throw new Error(d.error || 'Upload failed');
+    attachStream();
+    document.getElementById('camStatusText').textContent = `Playing test video: ${file.name}`;
+  } catch (e) {
+    document.getElementById('camStatusText').textContent = e.message;
+  } finally {
+    input.value = '';
+  }
+}
+
+async function acknowledgeAlert() {
+  try { await postJSON('/api/alerts/ack'); } catch {}
+  document.getElementById('alertBanner').hidden = true;
+}
+
+async function loadContacts() {
+  try {
+    const data = await fetch('/api/contacts').then(r => r.json());
+    renderContacts(data.contacts || []);
+    renderDispatches(data.message_log || []);
+    if (typeof data.webhook_url === 'string' && document.activeElement !== document.getElementById('webhookInput')) {
+      document.getElementById('webhookInput').value = data.webhook_url;
+    }
+  } catch {}
+}
+
+function renderContacts(contacts) {
+  document.getElementById('contactsCountBadge').textContent = `${contacts.length} contact${contacts.length === 1 ? '' : 's'}`;
+  const el = document.getElementById('contactList');
+  if (!contacts.length) {
+    el.innerHTML = '<div class="log-empty">No emergency contacts added yet.</div>';
+    return;
+  }
+  el.innerHTML = contacts.map(c => `
+    <div class="contact-row">
+      <div>
+        <strong>${c.name} · ${c.relation || 'Caregiver'}</strong>
+        <span>${[c.phone, c.email].filter(Boolean).join(' · ')}</span>
+      </div>
+      <button type="button" class="btn btn-secondary btn-sm" onclick="removeContact('${c.id}')">Remove</button>
+    </div>
+  `).join('');
+}
+
+function renderDispatches(items) {
+  const el = document.getElementById('dispatchList');
+  if (!items.length) {
+    el.innerHTML = '<div class="log-empty">No SOS messages dispatched yet.</div>';
+    return;
+  }
+  el.innerHTML = items.map(m => `
+    <div class="log-item">
+      <div>
+        <strong style="display:block">${m.recipient} (${m.target})</strong>
+        <span style="color:var(--muted)">${m.message} · <em>${m.status}</em></span>
+      </div>
+      <span class="log-time">${m.time}</span>
+    </div>
+  `).join('');
+}
+
+async function addContact(ev) {
+  ev.preventDefault();
+  const msgEl = document.getElementById('contactMsg');
+  try {
+    const d = await postJSON('/api/contacts', {
+      name: document.getElementById('cName').value,
+      relation: document.getElementById('cRelation').value,
+      phone: document.getElementById('cPhone').value,
+      email: document.getElementById('cEmail').value,
+    });
+    document.getElementById('cName').value = '';
+    document.getElementById('cRelation').value = '';
+    document.getElementById('cPhone').value = '';
+    document.getElementById('cEmail').value = '';
+    msgEl.textContent = 'Contact saved.';
+    renderContacts(d.contacts || []);
+  } catch (e) {
+    msgEl.textContent = e.message;
+  }
+}
+
+async function removeContact(id) {
+  try {
+    const res = await fetch('/api/contacts/' + encodeURIComponent(id), { method: 'DELETE' });
+    const d = await res.json();
+    renderContacts(d.contacts || []);
+  } catch {}
+}
+
+async function sendTestContactAlert() {
+  const msgEl = document.getElementById('contactMsg');
+  try {
+    await postJSON('/api/contacts/test');
+    msgEl.textContent = 'Test SOS message dispatched.';
+    playAlertTone('fall');
+    await loadContacts();
+  } catch (e) {
+    msgEl.textContent = e.message;
+  }
+}
+
+async function saveWebhook() {
+  const msgEl = document.getElementById('contactMsg');
+  try {
+    await postJSON('/api/contacts/webhook', { webhook_url: document.getElementById('webhookInput').value });
+    msgEl.textContent = 'Webhook updated.';
+  } catch (e) {
+    msgEl.textContent = e.message;
+  }
+}
+
+async function recordLabel(label) {
+  try {
+    const d = await postJSON('/api/training/start', { label });
+    document.getElementById('trainMsg').textContent = d.message;
+  } catch (e) {
+    document.getElementById('trainMsg').textContent = e.message;
+  }
+}
+
+async function cancelRecord() {
+  try { await postJSON('/api/training/stop'); } catch {}
+}
+
+async function retrainModels() {
+  const btn = document.getElementById('retrainBtn');
+  btn.disabled = true;
+  document.getElementById('trainMsg').textContent = 'Training & cross-validating posture + fall models…';
+  try {
+    const d = await postJSON('/api/training/train');
+    document.getElementById('trainMsg').textContent =
+      `Trained! Posture CV: ${(d.posture_cv_accuracy * 100).toFixed(1)}% · Fall CV: ${(d.fall_cv_accuracy * 100).toFixed(1)}%`;
+  } catch (e) {
+    document.getElementById('trainMsg').textContent = e.message;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+let syncedSettingsOnce = false;
+function updateUI(s) {
+  if (!syncedSettingsOnce) {
+    syncedSettingsOnce = true;
+    if (s.quality) document.getElementById('qualitySelect').value = s.quality;
+    if (s.camera_index != null) document.getElementById('camIndexSelect').value = String(s.camera_index);
+    if (typeof s.show_skeleton === 'boolean') document.getElementById('skeletonToggle').checked = s.show_skeleton;
+    if (typeof s.wound_blood_screening === 'boolean') document.getElementById('wbToggle').checked = s.wound_blood_screening;
+  }
+  document.getElementById('startBtn').disabled = !!s.running;
+  document.getElementById('stopBtn').disabled = !s.running;
+  document.getElementById('camStatusText').textContent = s.message || 'Ready';
+
+  const camPill = document.getElementById('camPill');
+  camPill.innerHTML = `<span class="dot"></span>${s.camera_connected ? 'LIVE' : s.running ? 'STARTING' : 'IDLE'}`;
+  camPill.className = 'pill ' + (s.camera_connected ? 'ready' : '');
+
+  const modelPill = document.getElementById('modelPill');
+  const modelsOk = s.pose_model_available && s.posture_model_ready && s.fall_model_ready && s.wound_blood_model_ready;
+  modelPill.innerHTML = `<span class="dot"></span>${modelsOk ? 'AI Models Ready' : (s.model_error || 'Pose Standby')}`;
+  modelPill.className = 'pill ' + (modelsOk ? 'ready' : '');
+
+  document.getElementById('hudBadge').textContent = s.camera_connected ? `${s.resolution} · ${s.fps} FPS` : 'Standby';
+  if (s.camera_connected && !streamActive) attachStream();
+
+  // Posture Card
+  const p = s.posture || 'none';
+  const hero = document.getElementById('postureHero');
+  hero.className = 'posture-hero ' + p;
+  document.getElementById('postureIcon').innerHTML = ICONS[p] || ICONS.none;
+  document.getElementById('postureTitle').textContent = s.posture_label || 'Waiting';
+  document.getElementById('postureSub').textContent = s.person_detected
+    ? (p === 'fall' ? 'Emergency alert active' : `Confidence ${Math.round((s.posture_confidence || 0) * 100)}%`)
+    : (s.running ? 'No person in view' : 'Start camera or test video');
+  document.getElementById('postureConfBadge').textContent = s.person_detected ? `${Math.round((s.posture_confidence || 0) * 100)}%` : '—';
+
+  const probs = s.posture_probs || {};
+  [['standing', 'Standing'], ['sitting', 'Sitting'], ['sleeping', 'Sleeping'], ['bending', 'Bending']].forEach(([k, name]) => {
+    const pct = s.person_detected ? Math.round((probs[k] || 0) * 100) : 0;
+    document.getElementById('bar' + name).style.width = pct + '%';
+    document.getElementById('pct' + name).textContent = pct + '%';
+  });
+
+  document.getElementById('metricTilt').textContent = s.tilt_degrees != null ? `${s.tilt_degrees}°` : '—';
+  document.getElementById('metricKnee').textContent = s.knee_angle != null ? `${s.knee_angle}°` : '—';
+  document.getElementById('metricRes').textContent = s.resolution || '—';
+
+  // Wound & Blood Screening Card
+  const wbOn = s.wound_blood_screening !== false;
+  document.getElementById('wbBadge').textContent = wbOn ? 'Active' : 'Disabled';
+  const wbBox = document.getElementById('wbStatusBox');
+  const wbTxt = document.getElementById('wbStatusText');
+  if (!wbOn) {
+    wbBox.className = 'screening-status';
+    wbTxt.textContent = 'Disabled';
+  } else if (s.blood_detected) {
+    wbBox.className = 'screening-status alert';
+    wbTxt.textContent = 'Blood Detected';
+  } else if (s.wound_detected) {
+    wbBox.className = 'screening-status alert';
+    wbTxt.textContent = 'Possible Wound';
+  } else if (s.person_detected) {
+    wbBox.className = 'screening-status clear';
+    wbTxt.textContent = 'Clear';
+  } else {
+    wbBox.className = 'screening-status';
+    wbTxt.textContent = 'Standby';
+  }
+
+  const bloodPct = s.person_detected && wbOn ? Math.round((s.blood_confidence || 0) * 100) : 0;
+  const woundPct = s.person_detected && wbOn ? Math.round((s.wound_confidence || 0) * 100) : 0;
+  document.getElementById('barBlood').style.width = bloodPct + '%';
+  document.getElementById('pctBlood').textContent = bloodPct + '%';
+  document.getElementById('barWound').style.width = woundPct + '%';
+  document.getElementById('pctWound').textContent = woundPct + '%';
+
+  // Alert Banner + SOS Sound
+  const banner = document.getElementById('alertBanner');
+  banner.hidden = !s.alert_active;
+  if (s.alert_active && s.recent_alerts && s.recent_alerts.length) {
+    const latest = s.recent_alerts[0];
+    const kind = s.alert_type || latest.type || 'fall';
+    document.getElementById('alertTitle').textContent =
+      kind === 'injury' ? 'BLOOD / WOUND ALERT' : 'FALL DETECTED — SOS DISPATCHED';
+    document.getElementById('alertText').textContent = `${latest.message} at ${latest.time}`;
+    if (latest.id !== lastBeepAlertId) {
+      lastBeepAlertId = latest.id;
+      playAlertTone(kind);
+    }
+  }
+
+  // Activity Log + Message Log
+  const alerts = s.recent_alerts || [];
+  document.getElementById('alertCountBadge').textContent = `${alerts.length} alert${alerts.length === 1 ? '' : 's'}`;
+  const log = s.activity_log || [];
+  const logEl = document.getElementById('logList');
+  if (!log.length) {
+    logEl.innerHTML = '<div class="log-empty">No events recorded yet.</div>';
+  } else {
+    logEl.innerHTML = log.map(item =>
+      `<div class="log-item ${item.type === 'fall' || item.type === 'injury' ? item.type : ''}"><span>${item.message}</span><span class="log-time">${item.time}</span></div>`
+    ).join('');
+  }
+  if (Array.isArray(s.message_log) && s.message_log.length) {
+    renderDispatches(s.message_log);
+  }
+
+  // Update Prediction Graph
+  const fallPct = s.person_detected ? Math.round((s.fall_probability || 0) * 100) : 0;
+  document.getElementById('lgFall').textContent = fallPct + '%';
+  document.getElementById('lgBlood').textContent = bloodPct + '%';
+  document.getElementById('lgWound').textContent = woundPct + '%';
+  if (Array.isArray(s.prediction_history) && s.prediction_history.length) {
+    chartPoints = s.prediction_history;
+  } else {
+    chartPoints.push({
+      t: new Date().toTimeString().slice(0, 8),
+      fall: fallPct / 100,
+      blood: bloodPct / 100,
+      wound: woundPct / 100,
+    });
+    if (chartPoints.length > 60) chartPoints.shift();
+  }
+  drawPredictionChart();
+
+  const canRec = !!(s.running && s.camera_connected && s.pose_model_available && s.person_detected && !recordingActive);
+  document.querySelectorAll('.rec-btn').forEach(b => { b.disabled = !canRec; });
+}
+
+function updateTraining(t) {
+  recordingActive = !!t.active;
+  document.getElementById('cancelRecBtn').disabled = !recordingActive;
+  const counts = t.counts || {};
+  let total = 0;
+  ['standing', 'sitting', 'sleeping', 'bending', 'fall'].forEach(k => {
+    const el = document.getElementById('cnt-' + k);
+    if (el) el.textContent = counts[k] || 0;
+    total += (counts[k] || 0);
+  });
+  const rep = t.model_report || {};
+  const posAcc = rep.posture_model?.cv_accuracy ? `${(rep.posture_model.cv_accuracy * 100).toFixed(1)}% posture CV` : 'Pre-trained';
+  document.getElementById('customCountsSummary').textContent = total ? `${total} custom clips · ${posAcc}` : posAcc;
+  document.getElementById('trainBar').style.width = recordingActive
+    ? `${Math.min(100, Math.max(0, (5 - t.seconds_remaining) * 20))}%`
+    : (t.trained ? '100%' : '0%');
+  document.getElementById('trainMsg').textContent = recordingActive
+    ? `Recording ${String(t.label).toUpperCase()} · ${t.seconds_remaining}s left · ${t.frames_collected} frames`
+    : (t.last_result || 'Pre-trained models ready.');
+}
+
+async function poll() {
+  try {
+    const [s, t] = await Promise.all([
+      fetch('/api/status').then(r => r.json()),
+      fetch('/api/training/status').then(r => r.json()),
+    ]);
+    updateTraining(t);
+    updateUI(s);
+  } catch {}
+}
+
+setInterval(poll, 700);
+poll();
+loadContacts();
+</script>
+</body>
+</html>
