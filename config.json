@@ -1,0 +1,24 @@
+{
+  "camera": {
+    "index": 0,
+    "quality": "auto",
+    "frame_width": 1280,
+    "frame_height": 720,
+    "fps": 30,
+    "jpeg_quality": 82,
+    "stream_interval": 0.025
+  },
+  "pose": {
+    "confidence": 0.25,
+    "image_size": 640,
+    "use_gpu": true,
+    "show_skeleton": true,
+    "wound_blood_screening": true
+  },
+  "fall": {
+    "sustained_frames": 4,
+    "alert_cooldown": 10,
+    "alert_duration": 10,
+    "recovery_frames": 10
+  }
+}

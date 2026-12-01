@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+.ultralytics/
+models/*.pt
+models/*.joblib
+models/model_report.json
+datasets/*.jsonl
+datasets/*.csv
+datasets/*.json
+datasets/temp_*
